@@ -10,6 +10,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.speakeasy.app.data.AiSettings
+import com.speakeasy.app.data.AiVoiceSettings
 import com.speakeasy.app.data.ContentRepository
 import com.speakeasy.app.data.DictEntry
 import com.speakeasy.app.data.Dictionary
@@ -17,6 +18,7 @@ import com.speakeasy.app.data.NewsRepository
 import com.speakeasy.app.data.ProgressStore
 import com.speakeasy.app.data.ReviewStore
 import com.speakeasy.app.reminder.ReminderScheduler
+import com.speakeasy.app.speech.AiVoicePlayer
 import com.speakeasy.app.speech.Speaker
 import com.speakeasy.app.ui.AppNav
 import com.speakeasy.app.ui.theme.SpeakEasyTheme
@@ -27,12 +29,14 @@ class AppContainer(app: Application) {
     val progress = ProgressStore(app)
     val review = ReviewStore(app)
     val ai = AiSettings(app)
+    val aiVoice = AiVoiceSettings(app)
     val news = NewsRepository(app)
     val dictionary = Dictionary { content.vocabWords.map(DictEntry::of) + content.allWords.map(DictEntry::of) }
     val speaker = Speaker(app).also {
         it.rate = progress.progress.value.speechRate
         it.accent = progress.progress.value.accent
         it.voiceName = progress.progress.value.voiceName
+        it.ai = AiVoicePlayer(app, aiVoice)
     }
 }
 

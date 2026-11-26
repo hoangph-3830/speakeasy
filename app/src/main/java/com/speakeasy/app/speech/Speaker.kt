@@ -49,6 +49,13 @@ class Speaker(context: Context) {
             if (_ready.value) applyVoice()
         }
 
+    /** "Giọng AI Gemini", tried first while it is active; on any failure the device engine reads the rest. */
+    var ai: AiVoicePlayer? = null
+
+    // The utterance the AI voice is playing; cleared once it finishes, fails over or is replaced.
+    @Volatile
+    private var aiId: String? = null
+
     // The voice every utterance uses; a preview may borrow another one, so say() puts it back.
     @Volatile
     private var voice: Voice? = null
@@ -153,12 +160,42 @@ class Speaker(context: Context) {
     /** Speaks [text]; [onDone] runs on a background thread when it finishes or fails. [using] previews another voice. */
     fun say(text: String, slow: Boolean = false, pitch: Float = 1f, using: Voice? = null, onDone: (() -> Unit)? = null) {
         clearChunks()
+        // An AI utterance being replaced counts as finished, so anyone waiting on it carries on.
+        stopAi()
         val id = UUID.randomUUID().toString()
         currentId = id
         _speaking.value = text
         if (onDone != null) callbacks[id] = onDone
+        val ai = ai
+        if (using == null && ai?.active == true) {
+            tts.stop()
+            aiId = id
+            val parts = Sentences.split(text)
+            ai.play(parts, pitch, slow, accent, rate, onChunk = {}, onDone = { aiDone(id) }, onFail = { i ->
+                if (aiId == id) {
+                    aiId = null
+                    speakDevice(id, parts.drop(i).joinToString(" "), slow, pitch, null)
+                }
+            })
+            return
+        }
+        speakDevice(id, text, slow, pitch, using)
+    }
+
+    private fun speakDevice(id: String, text: String, slow: Boolean, pitch: Float, using: Voice?) {
         prepare(slow, pitch, using)
         if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+    }
+
+    private fun aiDone(id: String) {
+        if (aiId != id) return
+        aiId = null
+        finish(id)
+    }
+
+    private fun stopAi() {
+        ai?.stop()
+        aiId?.let { aiId = null; finish(it) }
     }
 
     /**
@@ -173,21 +210,46 @@ class Speaker(context: Context) {
             main.post(onDone)
             return
         }
+        val ai = ai
+        if (ai?.active == true) {
+            val id = UUID.randomUUID().toString()
+            aiId = id
+            currentId = id
+            _speaking.value = label ?: parts.first()
+            callbacks[id] = { main.post(onDone) }
+            ai.play(parts, 1f, false, accent, rate,
+                onChunk = { i -> if (aiId == id) { _speaking.value = label ?: parts[i]; onChunk(i) } },
+                onDone = { aiDone(id) },
+                onFail = { i ->
+                    if (aiId == id) {
+                        aiId = null
+                        callbacks.remove(id)
+                        queueDevice(parts, label, i, onChunk, onDone)
+                    }
+                },
+            )
+            return
+        }
+        queueDevice(parts, label, 0, onChunk, onDone)
+    }
+
+    /** Queues parts[from..] on the device engine; indices reported to [onChunk] stay those of [parts]. */
+    private fun queueDevice(parts: List<String>, label: String?, from: Int, onChunk: (Int) -> Unit, onDone: () -> Unit) {
         prepare(slow = false, pitch = 1f, using = null)
         val batch = UUID.randomUUID().toString()
-        val ids = parts.indices.map { "$batch:$it" }
-        ids.forEachIndexed { i, id ->
-            this.chunks[id] = i
-            chunkTexts[id] = label ?: parts[i]
+        val ids = (from until parts.size).map { "$batch:$it" }
+        ids.forEachIndexed { k, id ->
+            this.chunks[id] = from + k
+            chunkTexts[id] = label ?: parts[from + k]
         }
         this.onChunk = onChunk
         lastChunk = ids.last()
         callbacks[ids.last()] = { main.post(onDone) }
         currentId = ids.first()
-        _speaking.value = label ?: parts.first()
-        for ((i, id) in ids.withIndex()) {
-            val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            if (tts.speak(parts[i], mode, null, id) != TextToSpeech.SUCCESS) {
+        _speaking.value = label ?: parts[from]
+        for ((k, id) in ids.withIndex()) {
+            val mode = if (k == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (tts.speak(parts[from + k], mode, null, id) != TextToSpeech.SUCCESS) {
                 stop()
                 return
             }
@@ -221,6 +283,8 @@ class Speaker(context: Context) {
 
     fun stop() {
         tts.stop()
+        ai?.stop()
+        aiId = null
         clearChunks()
         currentId = null
         _speaking.value = null
@@ -230,7 +294,10 @@ class Speaker(context: Context) {
         pending.forEach { it() }
     }
 
-    fun shutdown() = tts.shutdown()
+    fun shutdown() {
+        ai?.stop()
+        tts.shutdown()
+    }
 }
 
 /** Splits text into sentence-sized pieces for [Speaker.sayAll]; plain Kotlin so it runs in unit tests. */
