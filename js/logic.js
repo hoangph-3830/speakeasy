@@ -260,7 +260,9 @@ export const defaultProgress = () => ({
   audience: 'adult', // 'adult' or 'kids': which learning path Home shows
   daily: null, // today's word puzzle: { day, guesses }
   dailyStats: { played: 0, won: 0, streak: 0, best: 0, lastWonDay: -1, dist: [0, 0, 0, 0, 0, 0] },
-  onlineVoice: null, // null = automatic (on where the speech engine may be silent), else the learner's choice
+  onlineVoice: null,
+  aiVoice: null, // Gemini AI voice: null = on whenever a Gemini key is saved
+  aiVoiceName: 'Kore', // null = automatic (on where the speech engine may be silent), else the learner's choice
 });
 
 export const isDone = (p, topicId, activityId) => p.done.includes(`${topicId}:${activityId}`);

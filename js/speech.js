@@ -2,6 +2,8 @@
 // On iPad/iPhone Safari these use the system English voices and Siri dictation.
 import { speechChunks } from './logic.js';
 import { playOnline, releaseOnline, stopOnline, unlockOnline } from './online-voice.js';
+import { VoiceError, aiVoiceUrl, aiVoiceUsable, voiceForPitch } from './gemini-voice.js';
+import { AiSettings } from './store.js';
 
 // iOS ships joke voices under English locales; never pick them for lessons.
 const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|ralph|kathy|grandma|grandpa|eddy|flo|reed|rocko|sandy|shelley/i;
@@ -15,6 +17,9 @@ class Speaker {
     this.voiceName = '';
     /** "Giọng đọc online": play MP3 speech instead of the browser's engine (see online-voice.js). */
     this.online = false;
+    /** "Giọng AI Gemini": natural speech from Gemini TTS with the learner's own key (gemini-voice.js). */
+    this.aiVoice = false;
+    this.aiVoiceName = 'Kore';
     this.speaking = null;
     this.listeners = new Set();
     this.callbacks = new Map();
@@ -108,7 +113,7 @@ class Speaker {
     this.currentId = id;
     this.setSpeaking(text);
     if (onDone) this.callbacks.set(id, onDone);
-    if (this.online && !local) return this.sayOnline(id, text, { slow, pitch, onDone });
+    if ((this.online || this.aiActive()) && !local) return this.sayOnline(id, text, { slow, pitch, onDone });
     const synth = window.speechSynthesis;
     // In-app browsers expose an engine that never speaks; anywhere else an empty voice list is no
     // proof of silence (iPad home-screen apps often list none yet speak with the default voice).
@@ -162,25 +167,52 @@ class Speaker {
     setTimeout(() => this.finish(id), 5500 + (words * 650) / rate);
   }
 
-  sayOnline(id, text, { slow, pitch, onDone }) {
+  /** The Gemini voice is on, a key exists and it is not resting after running out of quota. */
+  aiActive() {
+    return this.aiVoice && aiVoiceUsable(AiSettings.get().apiKey.trim());
+  }
+
+  /**
+   * Plays speech as audio files: the Gemini AI voice when it is on, else Google's online voice.
+   * If the AI voice fails the sentence is read again with the online voice, and if that fails too,
+   * with the device's own engine, so there is always sound.
+   */
+  sayOnline(id, text, { slow, pitch, onDone, noAi = false }) {
     window.speechSynthesis?.cancel();
     const speed = slow ? this.rate * 0.6 : this.rate;
+    const ai = !noAi && this.aiActive();
+    const tag = ai ? 'AI' : 'online';
     playOnline(speechChunks(text), {
       accent: this.accent,
       speed,
-      onStart: () => this.note('start', 'online'),
-      onEnd: () => { this.note('end', 'online'); this.finish(id); },
+      // The AI voice already speaks at a natural pace; the learner's rate is applied around it.
+      rate: ai ? (slow ? 0.9 : Math.min(1.3, Math.max(0.6, this.rate / 0.9))) : 1,
+      source: ai
+        ? (piece) => aiVoiceUrl(piece, { apiKey: AiSettings.get().apiKey.trim(), voice: voiceForPitch(this.aiVoiceName, pitch), accent: this.accent, slow })
+        : undefined,
+      onStart: () => this.note('start', tag),
+      onEnd: () => { this.note('end', tag); this.finish(id); },
       onError: (e) => {
-        this.note('error', `online: ${e.message || e.name || e}`);
+        this.note('error', `${tag}: ${e.message || e.name || e}`);
         if (id !== this.currentId) return;
-        // No network or the service refused: read it with the device's engine instead.
         this.callbacks.delete(id);
+        if (ai) {
+          if (e instanceof VoiceError && !this.aiWarned) { this.aiWarned = true; toast(e.message); }
+          return this.sayOnline(id, text, { slow, pitch, onDone: this.keep(id, onDone), noAi: true });
+        }
+        // No network or the service refused: read it with the device's engine instead.
         this.say(text, { slow, pitch, onDone, local: true });
       },
     });
     // A stalled download must not leave a dialogue waiting forever.
-    const words = text.split(/s+/).length;
-    setTimeout(() => this.finish(id), 8000 + (words * 900) / speed);
+    const words = text.split(/\s+/).length;
+    setTimeout(() => this.finish(id), (ai ? 20000 : 8000) + (words * 900) / speed);
+  }
+
+  /** Re-registers a finish callback for the same utterance (used when switching voice mid-way). */
+  keep(id, onDone) {
+    if (onDone) this.callbacks.set(id, onDone);
+    return onDone;
   }
 
   /** Resolves once `text` has been spoken (or speech was stopped). */

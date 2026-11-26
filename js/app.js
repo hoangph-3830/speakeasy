@@ -271,6 +271,8 @@ async function start() {
   speaker.accent = p.accent;
   speaker.voiceName = p.voiceName || '';
   speaker.online = p.onlineVoice ?? speechEngineMayBeSilent();
+  speaker.aiVoice = p.aiVoice ?? true;
+  speaker.aiVoiceName = p.aiVoiceName || 'Kore';
   buildIndex(null, app.content);
   open();
   setTimeout(() => app.loadVocab().catch(() => {}), 1500);
