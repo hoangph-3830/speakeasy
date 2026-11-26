@@ -10,6 +10,7 @@ import * as P from '../js/learning-plan.js';
 import * as O from '../js/online-voice.js';
 import * as D from '../js/daily-word.js';
 import * as X from '../js/exam.js';
+import * as G from '../js/gemini-voice.js';
 
 const json = (f) => JSON.parse(readFileSync(new URL(`../data/${f}.json`, import.meta.url), 'utf8'));
 const content = json('content');
@@ -413,6 +414,41 @@ test('built-in TOEIC and IELTS files are valid, original-format exams', () => {
     assert.deepEqual(new Set(exam.sections.map((s) => s.skill)), new Set(Object.keys(X.SKILLS)), id);
     assert.ok(X.buildTest(exam).length >= 5, id);
   }
+});
+
+test('Gemini AI voice: both request shapes, finding the audio, WAV wrapping, voices per character', () => {
+  const [now, , legacy] = G.TTS_MODELS;
+  const a = G.requestFor(now, 'Hello there.', 'Kore', G.styleFor('UK', true));
+  assert.ok(a.url.endsWith('/v1beta/interactions'));
+  assert.equal(a.body.model, 'gemini-3.8-flash-tts');
+  assert.equal(a.body.input[0].content[0].text, 'Hello there.'); // the transcript stays verbatim
+  assert.match(a.body.input[0].content[0].annotations[0].style, /British accent, speaking slowly/);
+  assert.deepEqual(a.body.generation_config.speech_config, [{ voice: 'Kore' }]);
+  const b = G.requestFor(legacy, 'Hi', 'Charon', G.styleFor('US', false));
+  assert.ok(b.url.endsWith('/models/gemini-2.5-flash-preview-tts:generateContent'));
+  assert.deepEqual(b.body.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(b.body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Charon');
+  assert.match(G.styleFor('US', false), /American accent$/);
+
+  const pcm = 'A'.repeat(400);
+  const wav = `UklGR${'A'.repeat(400)}`;
+  assert.deepEqual(G.findAudio({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm } }] } }] }), { data: pcm, mime: 'audio/L16;codec=pcm;rate=24000' });
+  assert.deepEqual(G.findAudio({ steps: [{ content: [{ type: 'text', text: 'x' }, { type: 'audio', mime_type: 'audio/wav', data: wav }] }] }), { data: wav, mime: 'audio/wav' });
+  assert.equal(G.findAudio({ candidates: [{ content: { parts: [{ text: 'no audio' }] } }] }), null);
+
+  const h = G.wavHeader(48000, 24000);
+  const ascii = (from, to) => String.fromCharCode(...h.slice(from, to));
+  assert.deepEqual([h.length, ascii(0, 4), ascii(8, 12), ascii(36, 40)], [44, 'RIFF', 'WAVE', 'data']);
+  const view = new DataView(h.buffer);
+  assert.deepEqual([view.getUint32(4, true), view.getUint32(24, true), view.getUint16(34, true), view.getUint32(40, true)], [48036, 24000, 16, 48000]);
+  const raw = G.toWav(Buffer.from(new Uint8Array(100)).toString('base64'), 'audio/L16;rate=16000');
+  assert.deepEqual([raw.size, raw.type], [144, 'audio/wav']);
+  const whole = G.toWav(Buffer.from([...G.wavHeader(4), 1, 2, 3, 4]).toString('base64'), 'audio/wav');
+  assert.equal(whole.size, 48); // already a WAV: no second header
+
+  assert.deepEqual([G.voiceForPitch('Kore', 1), G.voiceForPitch('Kore', 0.8), G.voiceForPitch('Kore', 1.3)], ['Kore', 'Charon', 'Kore']);
+  assert.deepEqual([G.voiceForPitch('Iapetus', 0.8), G.voiceForPitch('Iapetus', 1.3), G.voiceForPitch('Nope', 1)], ['Iapetus', 'Kore', 'Kore']);
+  assert.ok(!G.aiVoiceUsable('') && G.aiVoiceUsable('key'));
 });
 
 console.log(`\n${n} tests passed`);

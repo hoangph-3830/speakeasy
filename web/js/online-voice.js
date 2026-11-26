@@ -57,17 +57,29 @@ export function unlockOnline() {
 /**
  * Plays the pieces one after another. `onEnd` runs after the last one; `onError` runs when the
  * service cannot be reached (offline, blocked), so the caller can fall back to the speech engine.
+ * `source(piece)` may return an address or a promise of one (the AI voice builds audio first); the
+ * next piece is prepared while the current one plays. `rate` speeds playback up or down.
  */
-export function playOnline(sentences, { accent, speed, onStart, onEnd, onError }) {
+export function playOnline(sentences, { accent, speed, rate = 1, source, onStart, onEnd, onError }) {
   const mine = ++token;
   const pieces = onlineChunks(sentences);
+  const srcFor = source || ((piece) => onlineUrl(piece, accent, speed));
   const a = player();
+  const ready = pieces.map(() => null);
+  const prepare = (k) => { if (k < pieces.length && !ready[k]) ready[k] = Promise.resolve(srcFor(pieces[k])); };
   let i = 0;
-  const next = () => {
+  const next = async () => {
     if (mine !== token) return;
     if (i >= pieces.length) return onEnd();
-    a.src = onlineUrl(pieces[i++], accent, speed);
-    a.play().then(() => i === 1 && onStart?.()).catch((e) => mine === token && onError(e));
+    const k = i++;
+    prepare(k);
+    let src;
+    try { src = await ready[k]; } catch (e) { if (mine === token) onError(e); return; }
+    if (mine !== token) return;
+    prepare(k + 1);
+    a.src = src;
+    a.playbackRate = rate;
+    a.play().then(() => k === 0 && onStart?.()).catch((e) => mine === token && onError(e));
   };
   a.onended = next;
   a.onerror = () => mine === token && onError(new Error('audio'));

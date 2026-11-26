@@ -157,6 +157,8 @@ export function progressScreen(app) {
           speaker.accent = p.accent;
           speaker.voiceName = p.voiceName || '';
           speaker.online = p.onlineVoice ?? speechEngineMayBeSilent();
+          speaker.aiVoice = p.aiVoice ?? true;
+          speaker.aiVoiceName = p.aiVoiceName || 'Kore';
           toast('Đã khôi phục tiến độ ✅');
           app.update();
         } catch (e) {

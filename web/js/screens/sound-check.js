@@ -1,12 +1,17 @@
 // "Kiểm tra âm thanh" in Settings: speaks a test line, then shows what the speech engine reported,
 // so a learner with no sound can send a screenshot instead of guessing.
-import { speaker } from '../speech.js';
-import { Progress } from '../store.js';
+import { AI_VOICES } from '../gemini-voice.js';
+import { speaker, toast } from '../speech.js';
+import { AiSettings, Progress } from '../store.js';
 import { esc, openDialog } from '../ui.js';
 
 const TEST = 'Hello! Can you hear me clearly?';
 
 export const soundCheckRow = () => `
+  <div class="row center-v mt"><span class="semi grow">🎙️ Giọng AI Gemini (tự nhiên nhất)</span>
+    <button class="chip-toggle ${speaker.aiVoice ? 'on' : ''}" data-act="aiVoice">${speaker.aiVoice ? 'Đang bật' : 'Đang tắt'}</button></div>
+  ${speaker.aiVoice ? `<div class="chips wrap">${AI_VOICES.map((v) => `<button class="cat-chip ${speaker.aiVoiceName === v.id ? 'on' : ''}" data-act="aiVoiceName" data-v="${v.id}">${esc(v.label)}</button>`).join('')}</div>` : ''}
+  <p class="muted tiny">${AiSettings.get().apiKey ? 'Đọc bằng giọng AI của Google Gemini với key của bạn, nghe như người thật. Câu nào đã nghe được lưu lại trên máy, nghe lại không tốn lượt. Hết lượt miễn phí thì app tự chuyển sang giọng thường.' : 'Cần nhập Gemini API key (ở dưới) để dùng giọng AI. Chưa có key thì app dùng giọng thường.'}</p>
   <div class="row center-v mt"><span class="semi grow">🌐 Giọng đọc online</span>
     <button class="chip-toggle ${speaker.online ? 'on' : ''}" data-act="onlineVoice">${speaker.online ? 'Đang bật' : 'Đang tắt'}</button></div>
   <p class="muted tiny">Đọc bằng giọng tải từ Google, phát như video, dùng khi máy báo đang đọc mà không ra tiếng (hay gặp trên iPad/iPhone, nên ở đó được bật sẵn). Cần có mạng; mất mạng thì app tự đọc bằng giọng của máy.</p>
@@ -22,6 +27,7 @@ function report() {
     ['Số giọng tiếng Anh', `${speaker.englishVoices().length} / ${speaker.voices.length} giọng`],
     ['Giọng đang dùng', v ? `${v.name} (${v.lang})` : 'mặc định của máy'],
     ['Đang đọc', synth ? `${synth.speaking ? 'có' : 'không'}${synth.paused ? ', đang tạm dừng' : ''}` : '-'],
+    ['Giọng AI', speaker.aiActive() ? `bật · ${speaker.aiVoiceName}` : speaker.aiVoice ? 'bật nhưng chưa dùng được (thiếu key hoặc hết lượt)' : 'tắt'],
     ['Giọng online', speaker.online ? 'đang bật' : 'đang tắt'],
     ['Chế độ âm thanh', navigator.audioSession?.type || 'không hỗ trợ'],
     ['Mở từ', standalone ? 'biểu tượng màn hình chính' : 'trình duyệt'],
@@ -41,6 +47,17 @@ function report() {
 }
 
 export const soundCheckActions = {
+  aiVoice: () => {
+    speaker.aiVoice = !speaker.aiVoice;
+    Progress.set({ aiVoice: speaker.aiVoice });
+    if (speaker.aiVoice && !AiSettings.get().apiKey) toast('Nhập Gemini API key ở phần Cài đặt để dùng giọng AI.');
+    else speaker.say(speaker.aiVoice ? 'Hi! This is the AI voice. Does it sound natural to you?' : 'AI voice is off.');
+  },
+  aiVoiceName: (d) => {
+    speaker.aiVoiceName = d.v;
+    Progress.set({ aiVoiceName: d.v });
+    speaker.say('Hi! This is how I sound. Shall we practise together?');
+  },
   onlineVoice: () => {
     speaker.online = !speaker.online;
     Progress.set({ onlineVoice: speaker.online });
