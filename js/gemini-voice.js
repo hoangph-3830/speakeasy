@@ -130,7 +130,9 @@ async function synthesize(text, apiKey, voice, style) {
       return toWav(audio.data, audio.mime);
     } catch (e) {
       if (e instanceof VoiceError) throw e;
-      last = e.name === 'AbortError' ? 'Giọng AI phản hồi quá chậm.' : 'Không kết nối được giọng AI.';
+      // A timeout or a dropped connection is the network, not the model: stop here so the online
+      // voice takes over now instead of after every model has timed out too.
+      throw new VoiceError(e.name === 'AbortError' ? 'Giọng AI phản hồi quá chậm.' : 'Không kết nối được giọng AI.');
     } finally {
       clearTimeout(timer);
     }
